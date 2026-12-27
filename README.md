@@ -94,3 +94,7 @@ uv run pytest tests/test_desktop.py --desktop
 | `sayclick/voice.py` | Microphone and speech recognition |
 
 Bug reports are most useful with your Windows version, what you said, and the matching lines from `timing.log`.
+
+## License
+
+[MIT](LICENSE)
