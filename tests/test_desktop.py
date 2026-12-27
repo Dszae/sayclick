@@ -12,15 +12,15 @@ import time
 import pytest
 import uiautomation as auto
 
-from swarhasta import screen
-from swarhasta.agent import Agent
+from sayclick import screen
+from sayclick.agent import Agent
 
 TARGET = r"""
 import json, sys
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import *
 app = QApplication([])
-box = QWidget(None, Qt.WindowType.WindowStaysOnTopHint); box.setWindowTitle("Swarhasta test target")
+box = QWidget(None, Qt.WindowType.WindowStaysOnTopHint); box.setWindowTitle("SayClick test target")
 state = {"count": 0, "sent": 0, "text": "", "scroll": 0}
 def save(): open(sys.argv[1], "w", encoding="utf-8").write(json.dumps(state))
 def bump(key): state[key] += 1; save()
@@ -56,7 +56,7 @@ def nobody_is_typing():
 def target(tmp_path):
     state = tmp_path / "state.json"
     process = subprocess.Popen([sys.executable, "-c", TARGET, str(state)])
-    window = auto.WindowControl(searchDepth=1, Name="Swarhasta test target")
+    window = auto.WindowControl(searchDepth=1, Name="SayClick test target")
     assert window.Exists(15)
 
     def spot(name):

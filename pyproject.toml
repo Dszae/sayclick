@@ -1,7 +1,7 @@
 [project]
-name = "swarhasta"
+name = "sayclick"
 version = "0.1.0"
-description = "Voice and text control for a Windows PC, powered by Claude"
+description = "Control your Windows PC by voice, powered by Claude"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "claude-agent-sdk>=0.2.205",
@@ -17,7 +17,7 @@ dependencies = [
 dev = ["pytest>=8"]
 
 [project.gui-scripts]
-swarhasta = "swarhasta.app:main"
+sayclick = "sayclick.app:main"
 
 [build-system]
 requires = ["hatchling"]

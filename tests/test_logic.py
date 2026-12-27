@@ -5,11 +5,11 @@ import pytest
 from PIL import Image
 from conftest import act, text
 
-from swarhasta import agent as agent_module
-from swarhasta import safety, screen
-from swarhasta.agent import Agent
-from swarhasta.screen import ActionError, Element, Window
-from swarhasta.voice import RATE, Endpointer, Voice
+from sayclick import agent as agent_module
+from sayclick import safety, screen
+from sayclick.agent import Agent
+from sayclick.screen import ActionError, Element, Window
+from sayclick.voice import RATE, Endpointer, Voice
 
 ENTER, CTRL = 0x0D, 0x11
 REAL_PERFORM = agent_module.perform
@@ -76,7 +76,7 @@ def test_only_web_addresses_open(url, monkeypatch):
 @pytest.fixture
 def by_loudness(monkeypatch):
     """Noise stands in for speech in these tests."""
-    monkeypatch.setattr("swarhasta.voice.speech_at_end", lambda audio, new: np.abs(audio[-new:]).max() > 0.1)
+    monkeypatch.setattr("sayclick.voice.speech_at_end", lambda audio, new: np.abs(audio[-new:]).max() > 0.1)
 
 
 def test_background_noise_does_not_hide_the_end():
@@ -281,7 +281,7 @@ def test_private_app_hides_the_screen(monkeypatch):
     ("Go ahead.", 0, [True], []), ("Don’t!", 0, [False], []), ("Yes", 0, [], ["Yes"])])
 def test_spoken_stop_and_approval(said, stopped, answered, sent):
     from types import SimpleNamespace
-    from swarhasta.app import Panel
+    from sayclick.app import Panel
     calls = SimpleNamespace(stop=0, answers=[], sent=[])
     panel = SimpleNamespace(running=True, card=SimpleNamespace(isHidden=lambda: False),
                             stop=lambda: setattr(calls, "stop", calls.stop + 1),

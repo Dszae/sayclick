@@ -24,7 +24,7 @@ from .screen import ActionError
 CLAUDE = Path(sdk.__file__).parent / "_bundled" / "claude.exe"
 MODELS = {"sonnet": "Sonnet (faster, lighter on your plan)", "opus": "Opus (more careful, uses more of your plan)"}
 MAX_STEPS = 60
-log = logging.getLogger("swarhasta")  # timings only, never what was said or typed
+log = logging.getLogger("sayclick")  # timings only, never what was said or typed
 SIGN_IN = "Claude isn't signed in. Choose “Sign in to Claude” below."
 
 SYSTEM = """You control the user's own Windows PC for them, in real time, while they watch. Your only tool is act.

@@ -24,7 +24,7 @@ from . import screen
 from .agent import CLAUDE, MODELS, SIGN_IN, Agent
 from .voice import Voice
 
-NAME = "Swarhasta"
+NAME = "SayClick"
 TALK, ALLOW, REFUSE = 1, 3, 4
 CTRL_SPACE = (0x4000 | 0x0002, 0x20)
 EFFORTS = {"low": "Fast", "medium": "Balanced", "high": "Careful"}
@@ -207,7 +207,7 @@ class Settings(QDialog):
             box.setCurrentIndex(max(0, box.findData(store.value(name, default))))
         self.speak = QCheckBox("Read answers aloud", checked=store.value("speak", True, bool))
         self.ask_all = QCheckBox("Ask before every click and keystroke", checked=store.value("ask_all", False, bool))
-        note = QLabel("Swarhasta runs on your own Claude plan and counts toward its limits. Screenshots of your main "
+        note = QLabel("SayClick runs on your own Claude plan and counts toward its limits. Screenshots of your main "
                       "display go to Anthropic while a task runs. Voice is turned into text on this PC, but while the "
                       "microphone is on, the text of what it hears is sent too.", wordWrap=True,
                       objectName="status")
@@ -444,7 +444,7 @@ class Panel(QWidget):
         self.refresh()
 
     def open_sign_in(self):
-        """Claude Code's own sign-in, in its own window. Swarhasta never sees the account details."""
+        """Claude Code's own sign-in, in its own window. SayClick never sees the account details."""
         subprocess.Popen([str(CLAUDE), "auth", "login"], creationflags=subprocess.CREATE_NEW_CONSOLE)
         self.say("Finish signing in in your browser. I'll notice when it's done.")
         self._login_timer.start()
@@ -658,8 +658,8 @@ def main():
     hide_consoles()
     timing = logging.FileHandler(Path(__file__).parents[1] / "timing.log", "a", "utf-8")
     timing.setFormatter(logging.Formatter("%(asctime)s.%(msecs)03d  %(message)s", "%H:%M:%S"))
-    logging.getLogger("swarhasta").addHandler(timing)
-    logging.getLogger("swarhasta").setLevel(logging.INFO)
+    logging.getLogger("sayclick").addHandler(timing)
+    logging.getLogger("sayclick").setLevel(logging.INFO)
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
         os.environ.pop(name, None)  # either one would be billed instead of using the plan
     app = QApplication(sys.argv)

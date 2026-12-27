@@ -12,7 +12,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
 
 RATE = 16_000
-log = logging.getLogger("swarhasta")
+log = logging.getLogger("sayclick")
 SILENCE_AFTER = 0.35 # seconds of quiet that end a sentence, on top of the 0.3 or so the detector lags
 HEAD_START = 0.04    # seconds of quiet before transcribing, in case the sentence is over
 GIVE_UP = 6.0        # seconds without speech before starting over
