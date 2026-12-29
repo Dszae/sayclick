@@ -19,6 +19,26 @@ GIVE_UP = 6.0        # seconds without speech before starting over
 LONGEST = 60.0
 FAINT = 0.003        # peaks below this for a while: muted, or far too quiet to use
 IDLE_LIMIT = 90.0    # seconds without speech before the microphone turns itself off
+LANGUAGES = {"en": "English", "ne": "Nepali", "mixed": "Nepali and English", "auto": "Detect any language"}
+# Whisper hears short Nepali as one of its neighbours, so their share counts as Nepali too.
+NEAR_NEPALI = {"ne", "hi", "mr", "sa", "bn", "pa", "gu", "as", "ur"}
+TERMS = ["Chrome", "Edge", "VS Code", "Notepad", "File Explorer", "Premiere Pro", "After Effects", "Python", "GitHub",
+         "terminal", "commit", "localhost", "JSON", "API", "SayClick"]
+
+
+def nepali_or_english(shares: list[tuple[str, float]]) -> str:
+    """Choose between the two languages, whatever else Whisper thought it might be."""
+    nepali = sum(p for code, p in shares if code in NEAR_NEPALI)
+    return "ne" if nepali > dict(shares).get("en", 0.0) else "en"
+
+
+def hint(names: list[str], limit: int = 400) -> str:
+    """Words Whisper should expect. Its prompt is short, so the user's own words come first."""
+    out: list[str] = []
+    for name in dict.fromkeys(n.strip() for n in [*names, *TERMS]):
+        if name and sum(map(len, out)) + 2 * len(out) + len(name) <= limit:
+            out.append(name)
+    return ", ".join(out)
 
 
 def speech_at_end(audio: np.ndarray, new: int) -> bool:
@@ -54,7 +74,7 @@ class Endpointer:
             or (not self.heard and self.elapsed > GIVE_UP)
 
 
-def _load_model():
+def _load_model(language: str = "en"):
     from faster_whisper import WhisperModel
 
     spec = importlib.util.find_spec("nvidia")
@@ -67,7 +87,8 @@ def _load_model():
         list(model.transcribe(np.zeros(RATE, np.float32), language="en")[0])  # fails here if CUDA is incomplete
         return model
     except (RuntimeError, ValueError):
-        return WhisperModel("base.en", device="cpu", compute_type="int8")
+        # base.en knows only English. The multilingual "small" is slower but the smallest that copes with Nepali.
+        return WhisperModel("base.en" if language == "en" else "small", device="cpu", compute_type="int8")
 
 
 class Voice(QObject):
@@ -88,7 +109,18 @@ class Voice(QObject):
         self.muted = False  # the app itself is speaking
         self._ears = ThreadPoolExecutor(1)  # one at a time keeps sentences in order
         self._model = None
+        self.language = "auto"
+        self.names: list[str] = []  # app, workflow and corrected names to listen for
         self._lock = threading.Lock()
+
+    def set_language(self, language: str) -> None:
+        if language not in LANGUAGES or language == self.language:
+            return
+        with self._lock:
+            # The small English model has to make way for one that knows other languages, and back.
+            if self._model is not None and ("en" in (language, self.language)) and self._model.model.device == "cpu":
+                self._model = None
+            self.language = language
 
     def warm_up(self) -> None:
         threading.Thread(target=self._try_model, daemon=True).start()
@@ -97,7 +129,7 @@ class Voice(QObject):
         with self._lock:
             if self._model is None:
                 try:
-                    self._model = _load_model()
+                    self._model = _load_model(self.language)
                 except Exception as e:  # no model on disk and no network, for instance
                     self.failed.emit(f"Voice isn't available: {e}")
             return self._model
@@ -181,7 +213,13 @@ class Voice(QObject):
         if model is None:
             return ""
         try:
-            segments, _ = model.transcribe(audio, beam_size=1, vad_filter=True, condition_on_previous_text=False)
+            language = {"auto": None, "mixed": None}.get(self.language, self.language)
+            if not model.model.is_multilingual:
+                language = "en"
+            elif self.language == "mixed":
+                language = nepali_or_english(model.detect_language(audio)[2])
+            segments, _ = model.transcribe(audio, language=language, beam_size=5 if language == "ne" else 1, vad_filter=True,
+                                           condition_on_previous_text=False, hotwords=hint(self.names))
             return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6).strip()
         except Exception as e:
             self.failed.emit(f"I couldn't transcribe that: {e}")
