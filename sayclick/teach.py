@@ -185,7 +185,7 @@ def name_key(vk: int, ctrl: bool, alt: bool, shift: bool, win: bool) -> str | No
     base = _NAMES.get(vk) or letter
     mods = [n for n, on in (("ctrl", ctrl), ("alt", alt), ("shift", shift), ("super", win)) if on]
     combo = "+".join([*mods, base])
-    return "" if not base or combo in ("alt+tab", "ctrl+1", "alt+shift+tab") else combo
+    return "" if not base or combo in ("alt+tab", "ctrl+super+z", "alt+shift+tab") else combo
 
 
 class Recorder:

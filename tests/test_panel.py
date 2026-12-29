@@ -401,6 +401,8 @@ def test_ordinary_keys_are_never_named():
     assert set(plain_keys) == {None}
     assert teach.name_key(0x51, True, True, False, False) is None  # AltGr+Q types @ on some keyboards
     assert teach.name_key(0x53, True, False, True, False) == "ctrl+shift+s" and teach.name_key(0x11, True, False, False, False) == ""
+    assert teach.name_key(0x5A, True, False, False, True) == ""  # SayClick's own talk shortcut
+    assert teach.name_key(0x31, True, False, False, False) == "ctrl+1"  # a browser's, so part of the lesson
     assert all(screen.parse_keys(teach.name_key(vk, True, False, False, False)) for vk in teach.SPECIAL)
 
 

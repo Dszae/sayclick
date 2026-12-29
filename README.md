@@ -33,7 +33,7 @@ cd sayclick
 uv run sayclick
 ```
 
-An orb appears at the top of the screen. The first time, choose **Sign in to Claude**. That opens Claude Code's own sign-in in your browser, and SayClick never sees your account details. Then press **Ctrl+1** and talk.
+An orb appears at the top of the screen. The first time, choose **Sign in to Claude**. That opens Claude Code's own sign-in in your browser, and SayClick never sees your account details. Then press **Ctrl+Win+Z** and talk.
 
 The first start downloads a speech model. It's about 1.6 GB if you have an NVIDIA GPU, and much smaller if you don't.
 
@@ -41,7 +41,7 @@ The first start downloads a speech model. It's about 1.6 GB if you have an NVIDI
 
 | Key | What it does |
 |---|---|
-| Ctrl+1 | Turn the microphone on or off |
+| Ctrl+Win+Z | Turn the microphone on or off |
 | Esc twice, or move the mouse | Stop the task |
 | F8 / F9 | Allow / refuse when it asks |
 

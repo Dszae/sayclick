@@ -33,7 +33,8 @@ from .workflows import Invalid, Library, Workflow, describe_step, fill
 
 NAME = "SayClick"
 TALK, ALLOW, REFUSE = 1, 3, 4
-CTRL_1 = (0x4000 | 0x0002, 0x31)
+# With the Windows key, because apps and websites keep the other combinations for themselves.
+TALK_KEYS = (0x4000 | 0x0002 | 0x0008, 0x5A)
 EFFORTS = {"low": "Fast", "medium": "Balanced", "high": "Careful"}
 AMBER = QColor("#d98e4a")
 
@@ -623,7 +624,7 @@ class Panel(QWidget):
             self._login_timer.stop()
             self.sign_in.hide()
             self.end_chat()
-            self.say("You're signed in. Press Ctrl+1 and tell me what to do.")
+            self.say("You're signed in. Press Ctrl+Win+Z and tell me what to do.")
         if ok and not self.running:
             self.get_agent().prepare()  # Claude Code takes about two seconds to start
         self.refresh()
@@ -661,7 +662,7 @@ class Panel(QWidget):
         shown = {"teaching": f"Watching you, {len(self.recorder.lesson.steps)} steps", "asking": "Waiting for your OK",
                  "paused": "Paused"}.get(mode) or status or (
             "Working" if self.running else "Waiting for your answer" if blocked and blocked.status == WAITING
-            else "Listening" if self.voice.active else "Ctrl+1 to talk")
+            else "Listening" if self.voice.active else "Ctrl+Win+Z to talk")
         count = f"{n}/{of}  " if of > 1 and self.running else ""
         focus = "Focus  " if self.focus else ""
         text = focus + count + shown
@@ -1282,8 +1283,8 @@ def main():
     server.newConnection.connect(panel.summon)
     hotkeys = Hotkeys(panel.on_hotkey)
     app.installNativeEventFilter(hotkeys)
-    if not hotkeys.add(TALK, CTRL_1[1], CTRL_1[0]):
-        panel.on_event("error", "Another app is using Ctrl+1. Click the orb to talk instead.")
+    if not hotkeys.add(TALK, TALK_KEYS[1], TALK_KEYS[0]):
+        panel.on_event("error", "Another app is using Ctrl+Win+Z. Click the orb to talk instead.")
 
     tray = QSystemTrayIcon(icon, app)
     tray.setToolTip(NAME)
@@ -1299,7 +1300,7 @@ def main():
     app.aboutToQuit.connect(panel.end_chat)
     app.aboutToQuit.connect(panel.recorder.stop)
 
-    panel.say("Press Ctrl+1 and tell me what to do. I send screenshots to Claude while I work, and I ask "
+    panel.say("Press Ctrl+Win+Z and tell me what to do. I send screenshots to Claude while I work, and I ask "
               "before I send, delete or buy.")
     panel.summon()
     panel.check_sign_in()
