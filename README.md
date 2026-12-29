@@ -1,8 +1,8 @@
 # SayClick
 
-**Control your Windows PC by voice.** Say what you want, and Claude moves the mouse and types while you watch.
+**Control your Windows PC by voice, in English or Nepali.** Say what you want, and Claude moves the mouse and types while you watch. Show it a routine once, and it can repeat it when you say its name.
 
-![SayClick's orb listening, typing a shopping list, and asking before it presses Send in WhatsApp](docs/sayclick.png)
+![SayClick running a saved coding setup, working through a list of four tasks, and asking before it presses Send in WhatsApp](docs/sayclick.png)
 
 If you've seen OpenAI's Skydive, this is the same idea for Windows, running on a Claude plan you already have. There's no API key to buy.
 
@@ -54,6 +54,8 @@ A workflow is a named list of steps, such as "open VS Code, press Ctrl+P, type t
 - **Save what just happened.** Say "save that as morning setup" after a task.
 - **Teach it.** Choose **More**, then **Teach me something**, and do the task yourself. Say "stop teaching" when you're done.
 - **Write it.** Choose **More**, then **Tasks, workflows and history**, and add steps by hand.
+
+![The Workflows tab, with the steps of a workflow called Coding workspace](docs/workflows.png)
 
 Whichever you use, you check the steps before saving. The first time a workflow runs, SayClick lists its steps and asks. It asks again if you change them.
 

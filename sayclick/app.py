@@ -75,6 +75,7 @@ QTreeWidget::item:selected, QListWidget::item:selected { background: #3c413e; co
 QHeaderView::section { background: #232624; color: #a3a8a4; border: none; padding: 5px 4px; }
 QScrollBar:vertical { background: transparent; width: 9px; } QScrollBar::handle:vertical { background: #4a4f4b; border-radius: 4px; min-height: 28px; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 #problem { color: #ef9a86; }
 #queue { color: #c9cdc8; }
 QMenu::item { padding: 6px 22px; } QMenu::item:selected { background: #323633; }
