@@ -6,6 +6,7 @@ those; conversion to real screen pixels stays inside this file.
 
 import base64
 import ctypes
+import difflib
 import ctypes.wintypes as w
 import io
 import json
@@ -18,7 +19,10 @@ from urllib.parse import urlsplit
 
 import numpy as np
 import uiautomation as auto
+from comtypes import COMError
 from PIL import Image, ImageGrab
+
+from .apps import PROFILES
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -36,6 +40,10 @@ user32.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
 user32.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
 user32.IsWindowVisible.argtypes = [w.HWND]
 user32.IsIconic.argtypes = [w.HWND]
+user32.IsHungAppWindow.argtypes = [w.HWND]
+user32.IsWindow.argtypes = [w.HWND]
+user32.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
+user32.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 user32.SendMessageTimeoutW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, ctypes.c_void_p]
 user32.VkKeyScanW.argtypes = [w.WCHAR]
 user32.VkKeyScanW.restype = ctypes.c_short
@@ -43,6 +51,8 @@ kernel32.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
 kernel32.OpenProcess.restype = w.HANDLE
 kernel32.CloseHandle.argtypes = [w.HANDLE]
 kernel32.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+version = ctypes.WinDLL("version")
+version.VerQueryValueW.argtypes = [ctypes.c_void_p, w.LPCWSTR, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(w.UINT)]
 dwmapi.DwmGetWindowAttribute.argtypes = [w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD]
 
 LONG_EDGE = 1280
@@ -50,6 +60,14 @@ LONG_EDGE = 1280
 
 class ActionError(Exception):
     """An action that could not run. The message goes back to Claude."""
+
+
+class Unsure(ActionError):
+    """The control isn't clearly there. `best` is the nearest thing found, if anything was close."""
+
+    def __init__(self, message: str, best: "Found | None" = None):
+        super().__init__(message)
+        self.best = best
 
 
 # ---------------------------------------------------------------- geometry
@@ -333,19 +351,44 @@ class Window:
     title: str
 
 
-def _window(hwnd) -> Window:
-    pid = w.DWORD()
-    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    cls, title, path = (ctypes.create_unicode_buffer(1024) for _ in range(3))
-    user32.GetClassNameW(hwnd, cls, 1024)
-    if pid.value != os.getpid():  # asking our own UI thread for its title could deadlock
-        user32.GetWindowTextW(hwnd, title, 1024)
-    handle = kernel32.OpenProcess(0x1000, False, pid.value)
+def _program(pid: int) -> str:
+    path = ctypes.create_unicode_buffer(1024)
+    handle = kernel32.OpenProcess(0x1000, False, pid)
     if handle:
         size = w.DWORD(1024)
         kernel32.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size))
         kernel32.CloseHandle(handle)
-    return Window(hwnd or 0, pid.value, os.path.basename(path.value).lower(), cls.value, title.value)
+    return path.value
+
+
+def _window(hwnd) -> Window:
+    pid = w.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    cls, title = (ctypes.create_unicode_buffer(1024) for _ in range(2))
+    user32.GetClassNameW(hwnd, cls, 1024)
+    if pid.value != os.getpid():  # asking our own UI thread for its title could deadlock
+        user32.GetWindowTextW(hwnd, title, 1024)
+    return Window(hwnd or 0, pid.value, os.path.basename(_program(pid.value)).lower(), cls.value, title.value)
+
+
+def app_name(window: Window) -> str:
+    """What people call the program: "Google Chrome", not "chrome.exe"."""
+    if window.process in PROFILES:
+        return PROFILES[window.process][0]
+    if window.process == "applicationframehost.exe":  # Store apps all run inside this one
+        return window.title
+    path, block = _program(window.pid), ctypes.c_void_p()
+    size = version.GetFileVersionInfoSizeW(path, None)
+    data = ctypes.create_string_buffer(size or 1)
+    if size and version.GetFileVersionInfoW(path, 0, size, data):
+        length = w.UINT()
+        if version.VerQueryValueW(data, "\\VarFileInfo\\Translation", ctypes.byref(block), ctypes.byref(length)) \
+                and length.value >= 4:
+            lang, page = ctypes.cast(block, ctypes.POINTER(w.WORD))[:2]
+            if version.VerQueryValueW(data, f"\\StringFileInfo\\{lang:04x}{page:04x}\\FileDescription",
+                                      ctypes.byref(block), ctypes.byref(length)) and length.value > 1:
+                return ctypes.wstring_at(block.value).strip()
+    return window.process.removesuffix(".exe")
 
 
 def foreground() -> Window:
@@ -361,14 +404,65 @@ def focus(hwnd: int) -> None:
         user32.SetForegroundWindow(hwnd)
 
 
-def visible_windows() -> list[Window]:
+def hung(hwnd: int) -> bool:
+    return bool(user32.IsHungAppWindow(hwnd))
+
+
+def bring(hwnd: int) -> bool:
+    """Put a window in front. True only if Windows really did it."""
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)
+    for attempt in range(2):
+        user32.SetForegroundWindow(hwnd)
+        for _ in range(10):
+            if user32.GetForegroundWindow() == hwnd:
+                return True
+            time.sleep(0.03)
+        if not attempt:
+            # Windows only lets the program behind the last input do this. 0xFF is a key that does nothing.
+            _send(_vk(0xFF), _vk(0xFF, up=True))
+    return False
+
+
+def app_windows(name: str) -> list[Window]:
+    """Open windows of an app, best match first, minimised ones included."""
+    want = name.strip().lower()
+    ranked = []
+    for win in visible_windows(minimised=True):
+        if win.pid == os.getpid() or not win.title or win.cls in ("Progman", "WorkerW", "Shell_TrayWnd"):
+            continue
+        called, stem = app_name(win).lower(), win.process.removesuffix(".exe")
+        tests = (want in (win.process, stem, called), called.startswith(want), want in called, want in win.title.lower())
+        if want and any(tests):
+            ranked.append((tests.index(True), win))
+    return [win for _, win in sorted(ranked, key=lambda pair: pair[0])]
+
+
+def switch_app(name: str) -> None:
+    windows = app_windows(name)
+    if not windows:
+        raise ActionError(f"{name} has no open window. Use open_app to start it.")
+    if not bring(windows[0].hwnd):
+        raise ActionError(f"Windows wouldn't bring {name} to the front.")
+
+
+def close_window(hwnd: int) -> None:
+    """Ask a window to close, as its X button does. It can still ask about unsaved work."""
+    user32.PostMessageW(hwnd, 0x0010, 0, 0)
+
+
+def window_open(hwnd: int) -> bool:
+    return bool(user32.IsWindow(hwnd) and user32.IsWindowVisible(hwnd))
+
+
+def visible_windows(minimised: bool = False) -> list[Window]:
     found = []
 
     @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
     def visit(hwnd, _):
         cloaked = w.DWORD()
         dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), 4)
-        if user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd) and not cloaked.value:
+        if user32.IsWindowVisible(hwnd) and (minimised or not user32.IsIconic(hwnd)) and not cloaked.value:
             found.append(_window(hwnd))
         return True
 
@@ -383,6 +477,8 @@ class Element:
     name: str
     kind: str
     password: bool = False
+    ident: str = ""  # the app's own name for the control; survives a change of language or label
+    multiline: bool = False
 
 
 CLICKABLE = {"ButtonControl", "HyperlinkControl", "MenuItemControl", "SplitButtonControl",
@@ -402,7 +498,8 @@ def _element(control) -> Element:
         control = node
     password = control.ControlTypeName == "EditControl" and bool(
         control.GetPropertyValue(auto.PropertyId.IsPasswordProperty))
-    return Element((control.Name or "").strip(), control.ControlTypeName.removesuffix("Control"), password)
+    return Element((control.Name or "").strip(), control.ControlTypeName.removesuffix("Control"), password,
+                   control.AutomationId or "", "multiline=true" in (control.AriaProperties or ""))
 
 
 def element_at(x: int, y: int) -> Element:
@@ -421,10 +518,10 @@ def read_window(cancelled, budget: float = 2.0) -> str:
     root = auto.ControlFromHandle(foreground().hwnd)
     if root is None:
         raise ActionError("There is no active window to read.")
-    end, lines = time.monotonic() + budget, [f"Window: {root.Name}"]
+    end, lines = time.monotonic() + budget, [front_context()]
     rw, rh = screen_size()
     complete = True
-    for control, _ in auto.WalkControl(root, maxDepth=25):
+    for control in _controls():
         if time.monotonic() > end or len(lines) > 150 or cancelled():
             complete = False
             break
@@ -436,10 +533,178 @@ def read_window(cancelled, budget: float = 2.0) -> str:
             continue
         name = " ".join((control.Name or "(no name)").split())[:80]
         state = "" if control.IsEnabled else " (disabled)"
+        if (on := _toggle(control)) is not None:
+            state += " (on)" if on else " (off)"
         sx, sy = to_shot(x, y)
         lines.append(f"{control.ControlTypeName.removesuffix('Control')} \"{name}\" [{sx}, {sy}]{state}")
     if not complete:
         lines.append("(list cut short; take a screenshot for the rest)")
+    return "\n".join(lines)
+
+
+def _roots() -> list:
+    """The front window, plus the menus and dialogs its program has open."""
+    front = foreground()
+    wins = [front] + [x for x in visible_windows() if x.pid == front.pid and x.hwnd != front.hwnd
+                      and (x.cls in ("#32770", "#32768") or not x.title or "popup" in x.cls.lower())]
+    return [root for root in (auto.ControlFromHandle(x.hwnd) for x in wins[:5]) if root is not None]
+
+
+def _controls():
+    for root in _roots():
+        for control, _ in auto.WalkControl(root, maxDepth=25):
+            yield control
+
+
+def _toggle(control) -> bool | None:
+    """Whether a checkbox or switch is on. None if it isn't one."""
+    if control.ControlTypeName not in ("CheckBoxControl", "ButtonControl"):
+        return None
+    pattern = control.GetPattern(auto.PatternId.TogglePattern)
+    return pattern.ToggleState == auto.ToggleState.On if pattern else None
+
+
+def toggle_at(x: int, y: int) -> bool | None:
+    control = auto.ControlFromPoint(x, y)
+    for _ in range(3):
+        if control is None or (state := _toggle(control)) is not None:
+            return None if control is None else state
+        control = control.GetParentControl()
+    return None
+
+
+@dataclass(frozen=True)
+class Found:
+    element: Element
+    point: tuple[int, int]  # real screen pixels
+    box: tuple[int, int, int, int]
+    enabled: bool = True
+
+
+def tidy(name: str) -> str:
+    return " ".join((name or "").split())[:80]
+
+
+def _found(control) -> Found | None:
+    r, (rw, rh) = control.BoundingRectangle, screen_size()
+    x, y = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+    if control.IsOffscreen or r.right <= r.left or r.bottom <= r.top or not (0 <= x < rw and 0 <= y < rh):
+        return None
+    element = Element(tidy(control.Name), control.ControlTypeName.removesuffix("Control"), ident=control.AutomationId or "")
+    return Found(element, (x, y), (r.left, r.top, r.right, r.bottom), bool(control.IsEnabled))
+
+
+def _search(prop: int, value: str) -> list[Found]:
+    """Every control whose property equals `value`. The app does the searching, so this is fast even in a browser."""
+    client = auto.uiautomation._AutomationClient.instance().IUIAutomation
+    condition, out = client.CreatePropertyConditionEx(prop, value, 1), []  # 1: ignore case
+    for root in _roots():
+        hits = root.Element.FindAll(4, condition)  # 4: descendants
+        for i in range(min(hits.Length, 100)):
+            control = auto.Control.CreateControlFromElement(hits.GetElement(i))
+            if control and (item := _found(control)):
+                out.append(item)
+    return out
+
+
+def pick(found: list[Found], kind: str = "", ident: str = "", nth: int = 0, count: int = 0) -> list[Found]:
+    """Narrow several controls of the same name down, in reading order. One left means it's certain."""
+    found = [f for f in found if not kind or f.element.kind.lower() == kind.lower()]
+    clickable = [f for f in found if f.element.kind + "Control" in CLICKABLE]
+    kept: list[Found] = []
+    for f in clickable + [f for f in found if f not in clickable]:  # a label inside a button is the button
+        if not any(k.box[0] <= f.point[0] <= k.box[2] and k.box[1] <= f.point[1] <= k.box[3] for k in kept):
+            kept.append(f)
+    kept.sort(key=lambda f: (f.point[1] // 10, f.point[0]))
+    if len(kept) > 1 and ident and len(same := [f for f in kept if f.element.ident == ident]) == 1:
+        return same
+    if len(kept) > 1 and 1 <= nth <= len(kept) and count in (0, len(kept)):
+        return [kept[nth - 1]]
+    return kept
+
+
+def find_named(name: str) -> list[Found]:
+    return _search(auto.PropertyId.NameProperty, name)
+
+
+def locate(name: str, kind: str = "", ident: str = "", nth: int = 0, count: int = 0) -> Found:
+    """The control the user or Claude means. Raises Unsure instead of guessing."""
+    found = pick(find_named(name), kind, ident, nth, count)
+    everything: list[Found] = []
+    if not found:
+        end = time.monotonic() + 2
+        for control in _controls():
+            if time.monotonic() > end or len(everything) > 300:
+                break
+            if control.ControlTypeName in LISTED and (item := _found(control)):
+                everything.append(item)
+        # read_window shortens long names and tidies the spaces in them
+        found = pick([f for f in everything if f.element.name.lower() == tidy(name).lower()], kind, ident, nth, count)
+    if len(found) == 1:
+        if not found[0].enabled:
+            raise ActionError(f"“{name}” is there but greyed out.")
+        return found[0]
+    if found:
+        places = ", ".join(f"{n}. {f.element.kind} at {list(to_shot(*f.point))}" for n, f in enumerate(found[:8], 1))
+        raise Unsure(f"{len(found)} controls are called “{name}”: {places}. Give nth, or ask the user which one.")
+    if ident and len(same := pick(_search(auto.PropertyId.AutomationIdProperty, ident), kind)) == 1:
+        raise Unsure(f"“{name}” is now called “{same[0].element.name}”.", same[0])
+    if near := difflib.get_close_matches(name.lower(), [f.element.name.lower() for f in everything], 1, 0.7):
+        best = next(f for f in everything if f.element.name.lower() == near[0])
+        raise Unsure(f"Nothing is called “{name}”. The closest is “{best.element.name}”.", best)
+    raise ActionError(f"Nothing in the front window is called “{name}”. Its layout may have changed.")
+
+
+def _value(control) -> str | None:
+    if control.ControlTypeName == "EditControl" and control.GetPropertyValue(auto.PropertyId.IsPasswordProperty):
+        return None
+    if pattern := control.GetPattern(auto.PatternId.TextPattern):
+        return pattern.DocumentRange.GetText(20_000)
+    if pattern := control.GetPattern(auto.PatternId.ValuePattern):
+        return pattern.Value[:20_000]
+    return None
+
+
+def focused_field() -> tuple[tuple, str] | None:
+    """(which field, what's in it) for the field with the keyboard. None for passwords and anything unreadable."""
+    control = auto.GetFocusedControl()
+    if control is None or control.ControlTypeName not in ("EditControl", "DocumentControl"):
+        return None
+    text = _value(control)
+    return None if text is None else (tuple(control.GetRuntimeId()), text.replace("\r\n", "\n").replace("\r", "\n"))
+
+
+def read_text(limit: int = 6000) -> str:
+    """The words in the front window, from the app itself, so nothing is misread."""
+    end, parts, size = time.monotonic() + 2, [], 0
+    for control in _controls():
+        if time.monotonic() > end or size > limit:
+            break
+        kind = control.ControlTypeName
+        text = _value(control) if kind in ("DocumentControl", "EditControl") else control.Name if kind == "TextControl" else ""
+        text = (text or "").strip()
+        if text and not any(text in part for part in parts):
+            parts.append(text)
+            size += len(text)
+    if not parts:
+        raise ActionError("This window doesn't share its text. Use zoom to read it.")
+    return "\n".join(parts)[:limit]
+
+
+def front_context() -> str:
+    """What's in front, in words: the app, its dialogs, and where the keyboard is."""
+    front = foreground()
+    lines = [f"Front window: “{front.title or 'desktop'}” ({app_name(front) or 'Windows'})"]
+    if hung(front.hwnd):
+        return lines[0] + "\nIt isn't responding."
+    dialogs = [x.title or "untitled" for x in visible_windows() if x.pid == front.pid and x.cls == "#32770"]
+    if dialogs:
+        lines.append("Dialog open: " + ", ".join(dialogs[:3]))
+    try:
+        focus_on = focused_element()
+        lines.append(f"Keyboard focus: {focus_on.kind} “{tidy(focus_on.name)}”" + (" (password)" if focus_on.password else ""))
+    except (ActionError, OSError, COMError):
+        pass
     return "\n".join(lines)
 
 

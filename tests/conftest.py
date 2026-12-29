@@ -1,10 +1,13 @@
 """A stand-in for Claude's servers, so the real Claude Code program can be exercised offline."""
 
 import json
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no windows appear during ordinary tests
 
 
 def text(value):
